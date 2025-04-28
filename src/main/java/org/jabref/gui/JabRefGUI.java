@@ -59,19 +59,11 @@ public class JabRefGUI extends Application {
     private static List<UiCommand> uiCommands;
     private static GuiPreferences preferences;
     private static FileUpdateMonitor fileUpdateMonitor;
-
-    // AI Service handles chat messages etc. Therefore, it is tightly coupled to the GUI.
-    private static AiService aiService;
-
-    private static StateManager stateManager;
-    private static ThemeManager themeManager;
-    private static CountingUndoManager countingUndoManager;
-    private static TaskExecutor taskExecutor;
-    private static ClipBoardManager clipBoardManager;
-    private static DialogService dialogService;
+    
+    // Manager registry to keep track of all managers
+    private static ManagerRegistry managerRegistry;
+    
     private static JabRefFrame mainFrame;
-
-    private static RemoteListenerServerManager remoteListenerServerManager;
 
     private Stage mainStage;
 
@@ -96,22 +88,22 @@ public class JabRefGUI extends Application {
 
         JabRefGUI.mainFrame = new JabRefFrame(
                 mainStage,
-                dialogService,
+                managerRegistry.getDialogService(),
                 fileUpdateMonitor,
                 preferences,
-                aiService,
-                stateManager,
-                countingUndoManager,
+                managerRegistry.getAiService(),
+                managerRegistry.getStateManager(),
+                managerRegistry.getCountingUndoManager(),
                 Injector.instantiateModelOrService(BibEntryTypesManager.class),
-                clipBoardManager,
-                taskExecutor);
+                managerRegistry.getClipBoardManager(),
+                managerRegistry.getTaskExecutor());
 
         openWindow();
 
         startBackgroundTasks();
 
         if (!fileUpdateMonitor.isActive()) {
-            dialogService.showErrorDialogAndWait(
+            managerRegistry.getDialogService().showErrorDialogAndWait(
                     Localization.lang("Unable to monitor file changes. Please close files " +
                             "and processes and restart. You may encounter errors if you continue " +
                             "with this session."));
@@ -121,8 +113,8 @@ public class JabRefGUI extends Application {
         EasyBind.subscribe(preferences.getInternalPreferences().versionCheckEnabledProperty(), enabled -> {
             if (enabled) {
                 new VersionWorker(buildInfo.version,
-                        dialogService,
-                        taskExecutor,
+                        managerRegistry.getDialogService(),
+                        managerRegistry.getTaskExecutor(),
                         preferences)
                         .checkForNewVersionDelayed();
             }
@@ -133,45 +125,60 @@ public class JabRefGUI extends Application {
 
     public void initialize() {
         WebViewStore.init();
+        
+        // Initialize the ManagerRegistry
+        managerRegistry = new ManagerRegistry();
+        Injector.setModelOrService(ManagerRegistry.class, managerRegistry);
 
+        // Initialize components and register them with the registry
         DirectoryMonitor directoryMonitor = new DirectoryMonitor();
         Injector.setModelOrService(DirectoryMonitor.class, directoryMonitor);
-
-        JabRefGUI.remoteListenerServerManager = new RemoteListenerServerManager();
+        
+        RemoteListenerServerManager remoteListenerServerManager = new RemoteListenerServerManager();
         Injector.setModelOrService(RemoteListenerServerManager.class, remoteListenerServerManager);
+        managerRegistry.registerRemoteListenerServerManager(remoteListenerServerManager);
 
-        JabRefGUI.stateManager = new StateManager();
+        StateManager stateManager = new StateManager();
         Injector.setModelOrService(StateManager.class, stateManager);
+        managerRegistry.registerStateManager(stateManager);
 
-        Injector.setModelOrService(KeyBindingRepository.class, preferences.getKeyBindingRepository());
+        KeyBindingRepository keyBindingRepository = preferences.getKeyBindingRepository();
+        Injector.setModelOrService(KeyBindingRepository.class, keyBindingRepository);
+        managerRegistry.registerKeyBindingRepository(keyBindingRepository);
 
-        JabRefGUI.themeManager = new ThemeManager(
+        ThemeManager themeManager = new ThemeManager(
                 preferences.getWorkspacePreferences(),
                 fileUpdateMonitor,
                 Runnable::run);
         Injector.setModelOrService(ThemeManager.class, themeManager);
+        managerRegistry.registerThemeManager(themeManager);
 
-        JabRefGUI.countingUndoManager = new CountingUndoManager();
+        CountingUndoManager countingUndoManager = new CountingUndoManager();
         Injector.setModelOrService(UndoManager.class, countingUndoManager);
         Injector.setModelOrService(CountingUndoManager.class, countingUndoManager);
+        managerRegistry.registerCountingUndoManager(countingUndoManager);
 
         // our Default task executor is the UITaskExecutor which can use the fx thread
-        JabRefGUI.taskExecutor = new UiTaskExecutor();
+        TaskExecutor taskExecutor = new UiTaskExecutor();
         Injector.setModelOrService(TaskExecutor.class, taskExecutor);
+        managerRegistry.registerTaskExecutor(taskExecutor);
 
-        JabRefGUI.dialogService = new JabRefDialogService(mainStage);
+        DialogService dialogService = new JabRefDialogService(mainStage);
         Injector.setModelOrService(DialogService.class, dialogService);
+        managerRegistry.registerDialogService(dialogService);
 
-        JabRefGUI.clipBoardManager = new ClipBoardManager();
+        ClipBoardManager clipBoardManager = new ClipBoardManager();
         Injector.setModelOrService(ClipBoardManager.class, clipBoardManager);
+        managerRegistry.registerClipBoardManager(clipBoardManager);
 
-        JabRefGUI.aiService = new AiService(
+        AiService aiService = new AiService(
                 preferences.getAiPreferences(),
                 preferences.getFilePreferences(),
                 preferences.getCitationKeyPatternPreferences(),
                 dialogService,
                 taskExecutor);
         Injector.setModelOrService(AiService.class, aiService);
+        managerRegistry.registerAiService(aiService);
     }
 
     private void setupProxy() {
@@ -186,7 +193,7 @@ public class JabRefGUI extends Application {
             return;
         }
 
-        Optional<String> password = dialogService.showPasswordDialogAndWait(
+        Optional<String> password = managerRegistry.getDialogService().showPasswordDialogAndWait(
                 Localization.lang("Proxy configuration"),
                 Localization.lang("Proxy requires password"),
                 Localization.lang("Password"));
@@ -238,7 +245,7 @@ public class JabRefGUI extends Application {
         Scene scene = new Scene(JabRefGUI.mainFrame);
 
         LOGGER.debug("installing CSS");
-        themeManager.installCss(scene);
+        managerRegistry.getThemeManager().installCss(scene);
 
         LOGGER.debug("Handle TextEditor key bindings");
         scene.addEventFilter(KeyEvent.KEY_PRESSED, event -> TextInputKeyBindings.call(
@@ -277,7 +284,7 @@ public class JabRefGUI extends Application {
 
         Platform.runLater(() -> {
             // We need to check at this point, because here, all libraries are loaded (e.g., load previously opened libraries) and all UI commands (e.g., load libraries, blank workspace, ...) are handled.
-            if (stateManager.getOpenDatabases().isEmpty()) {
+            if (managerRegistry.getStateManager().getOpenDatabases().isEmpty()) {
                 mainFrame.showWelcomeTab();
             }
         });
@@ -371,7 +378,7 @@ public class JabRefGUI extends Application {
         RemotePreferences remotePreferences = preferences.getRemotePreferences();
         BibEntryTypesManager bibEntryTypesManager = Injector.instantiateModelOrService(BibEntryTypesManager.class);
         if (remotePreferences.useRemoteServer()) {
-            remoteListenerServerManager.openAndStart(
+            managerRegistry.getRemoteListenerServerManager().openAndStart(
                     new CLIMessageHandler(
                             mainFrame,
                             preferences,
@@ -385,7 +392,7 @@ public class JabRefGUI extends Application {
     public void stop() {
         LOGGER.trace("Closing AI service");
         try {
-            aiService.close();
+            managerRegistry.getAiService().close();
         } catch (Exception e) {
             LOGGER.error("Unable to close AI service", e);
         }
@@ -404,8 +411,8 @@ public class JabRefGUI extends Application {
 
     public static void shutdownThreadPools() {
         LOGGER.trace("Shutting down taskExecutor");
-        if (taskExecutor != null) {
-            taskExecutor.shutdown();
+        if (managerRegistry.getTaskExecutor() != null) {
+            managerRegistry.getTaskExecutor().shutdown();
         }
         LOGGER.trace("Shutting down fileUpdateMonitor");
         fileUpdateMonitor.shutdown();
