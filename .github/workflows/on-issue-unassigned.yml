@@ -39,7 +39,7 @@ jobs:
       issues: write
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Remove assigned label
         run: gh issue edit ${{ github.event.issue.number }} --remove-label "📍 Assigned"
         env:
