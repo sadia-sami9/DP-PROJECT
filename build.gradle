@@ -227,7 +227,7 @@ dependencies {
         exclude module: 'oraclepki'
     }
 
-    implementation 'com.google.guava:guava:33.4.8-jre'
+    implementation 'com.google.guava:guava:23.0'
 
     implementation 'jakarta.annotation:jakarta.annotation-api:2.1.1'
     implementation 'jakarta.inject:jakarta.inject-api:2.0.1'
@@ -411,7 +411,7 @@ dependencies {
 
     configurations.checkstyle {
         resolutionStrategy.capabilitiesResolution.withCapability("com.google.collections:google-collections") {
-            select("com.google.guava:guava:0")
+            select("com.google.guava:guava:23.0")
         }
     }
 
